@@ -248,3 +248,87 @@ def plot_redshift_by_class(
     fig.tight_layout()
     _save_figure(fig, save_path)
     plt.show()
+
+
+def plot_hypothesis_redshift_comparison(
+    galaxy_z: pd.Series,
+    qso_z: pd.Series,
+    save_path: Path | None = None,
+) -> None:
+    """Plot density histograms with medians and horizontal boxplots for GALAXY vs. QSO."""
+    fig, (ax_hist, ax_box) = plt.subplots(1, 2, figsize=(12.0, 4.4))
+
+    gal_vals = galaxy_z.to_numpy()
+    qso_vals = qso_z.to_numpy()
+    gal_med = float(np.median(gal_vals))
+    qso_med = float(np.median(qso_vals))
+
+    bins = np.linspace(min(gal_vals.min(), qso_vals.min()), max(gal_vals.max(), qso_vals.max()), 46)
+    ax_hist.hist(
+        gal_vals,
+        bins=bins,
+        density=True,
+        alpha=0.55,
+        color=CLASS_COLORS["GALAXY"],
+        edgecolor="white",
+        linewidth=0.5,
+        label=CLASS_LABELS_HU["GALAXY"],
+    )
+    ax_hist.hist(
+        qso_vals,
+        bins=bins,
+        density=True,
+        alpha=0.55,
+        color=CLASS_COLORS["QSO"],
+        edgecolor="white",
+        linewidth=0.5,
+        label=CLASS_LABELS_HU["QSO"],
+    )
+    ax_hist.axvline(
+        gal_med,
+        color="#14532d",
+        linestyle="--",
+        linewidth=1.6,
+        label=f"Galaxis medián (Me = {gal_med:.3f})",
+    )
+    ax_hist.axvline(
+        qso_med,
+        color="#9a3412",
+        linestyle="--",
+        linewidth=1.6,
+        label=f"Kvazár medián (Me = {qso_med:.3f})",
+    )
+    ax_hist.set_xlabel("Vöröseltolódás (redshift, z)")
+    ax_hist.set_ylabel("Sűrűség")
+    ax_hist.set_title("Sűrűség-normalizált eloszlás és mediánok")
+    ax_hist.legend(frameon=True, facecolor="white", framealpha=0.9)
+
+    bp = ax_box.boxplot(
+        [gal_vals, qso_vals],
+        vert=False,
+        tick_labels=[CLASS_LABELS_HU["GALAXY"], CLASS_LABELS_HU["QSO"]],
+        patch_artist=True,
+        flierprops={
+            "marker": "o",
+            "markersize": 2.5,
+            "alpha": 0.25,
+            "markerfacecolor": "#6b7280",
+            "markeredgewidth": 0,
+        },
+        medianprops={"color": "#111827", "linewidth": 1.6},
+    )
+    for patch, cls in zip(bp["boxes"], ["GALAXY", "QSO"]):
+        patch.set_facecolor(CLASS_COLORS[cls])
+        patch.set_alpha(0.75)
+
+    ax_box.set_xlabel("Vöröseltolódás (redshift, z)")
+    ax_box.set_title("Dobozábra (kvartilisek és teljes tartomány)")
+
+    fig.suptitle(
+        "Hipotézisvizsgálat: Galaxisok és kvazárok vöröseltolódása (tanítóminta)",
+        fontsize=12.5,
+        y=1.02,
+    )
+    fig.tight_layout()
+    _save_figure(fig, save_path)
+    plt.show()
