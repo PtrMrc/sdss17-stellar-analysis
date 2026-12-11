@@ -5,6 +5,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from sklearn.metrics import mean_absolute_error, r2_score, root_mean_squared_error
 
 CLASS_ORDER = ["STAR", "GALAXY", "QSO"]
 CLASS_LABELS_HU = {
@@ -326,6 +327,109 @@ def plot_hypothesis_redshift_comparison(
 
     fig.suptitle(
         "Hipotézisvizsgálat: Galaxisok és kvazárok vöröseltolódása (tanítóminta)",
+        fontsize=12.5,
+        y=1.02,
+    )
+    fig.tight_layout()
+    _save_figure(fig, save_path)
+    plt.show()
+
+
+def evaluate_regressors(
+    models: dict,
+    X_test: pd.DataFrame,
+    y_test: pd.Series,
+) -> pd.DataFrame:
+    """Evaluate fitted regression models on the shared test set."""
+    rows = []
+    for name, model in models.items():
+        y_pred = model.predict(X_test)
+        rows.append(
+            {
+                "Modell": name,
+                "RMSE ↓": float(root_mean_squared_error(y_test, y_pred)),
+                "MAE ↓": float(mean_absolute_error(y_test, y_pred)),
+                "R² ↑": float(r2_score(y_test, y_pred)),
+            }
+        )
+    return pd.DataFrame(rows).set_index("Modell")
+
+
+def plot_regression_predictions(
+    y_test: pd.Series,
+    predictions: dict[str, np.ndarray],
+    y_cls_test: pd.Series,
+    save_path: Path | None = None,
+) -> None:
+    """Plot actual vs. predicted redshift side-by-side colored by true object class."""
+    model_names = list(predictions.keys())
+    fig, axes = plt.subplots(1, len(model_names), figsize=(12.2, 4.9), sharex=True, sharey=True)
+    if len(model_names) == 1:
+        axes = [axes]
+
+    y_true_arr = y_test.to_numpy()
+    cls_arr = y_cls_test.to_numpy()
+
+    all_vals = [y_true_arr] + [np.asarray(pred) for pred in predictions.values()]
+    low = min(float(np.min(arr)) for arr in all_vals)
+    high = max(float(np.max(arr)) for arr in all_vals)
+    pad = 0.04 * (high - low)
+
+    for ax, name in zip(axes, model_names):
+        y_pred = np.asarray(predictions[name])
+        for cls in CLASS_ORDER:
+            mask = cls_arr == cls
+            ax.scatter(
+                y_true_arr[mask],
+                y_pred[mask],
+                s=12,
+                alpha=0.45,
+                edgecolors="none",
+                color=CLASS_COLORS[cls],
+                label=CLASS_LABELS_HU[cls],
+            )
+
+        ax.plot(
+            [low - pad, high + pad],
+            [low - pad, high + pad],
+            color="#111827",
+            linestyle="--",
+            linewidth=1.2,
+            label="Ideális (y = x)",
+        )
+
+        rmse = root_mean_squared_error(y_true_arr, y_pred)
+        mae = mean_absolute_error(y_true_arr, y_pred)
+        r2 = r2_score(y_true_arr, y_pred)
+        ax.text(
+            0.04,
+            0.95,
+            f"RMSE = {rmse:.4f}\nMAE  = {mae:.4f}\nR²   = {r2:.4f}",
+            transform=ax.transAxes,
+            va="top",
+            ha="left",
+            fontsize=9,
+            bbox={"boxstyle": "round,pad=0.35", "facecolor": "white", "alpha": 0.9, "edgecolor": "#d1d5db"},
+        )
+
+        ax.set_xlim(low - pad, high + pad)
+        ax.set_ylim(low - pad, high + pad)
+        ax.set_xlabel("Valódi vöröseltolódás (redshift, z)")
+        ax.set_title(name)
+
+    axes[0].set_ylabel("Becsült vöröseltolódás (redshift, z)")
+    legend = axes[-1].legend(
+        loc="lower right",
+        frameon=True,
+        facecolor="white",
+        framealpha=0.92,
+        markerscale=2.2,
+    )
+    for handle in legend.legend_handles:
+        handle.set_alpha(1.0)
+
+    fig.suptitle(
+        "Vöröseltolódás (redshift) becslése a tesztmintán – osztályonkénti színezéssel",
         fontsize=12.5,
         y=1.02,
     )
