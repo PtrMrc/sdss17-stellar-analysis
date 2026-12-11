@@ -5,7 +5,18 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from sklearn.metrics import mean_absolute_error, r2_score, root_mean_squared_error
+from sklearn.metrics import (
+    accuracy_score,
+    balanced_accuracy_score,
+    confusion_matrix,
+    f1_score,
+    mean_absolute_error,
+    r2_score,
+    roc_auc_score,
+    roc_curve,
+    root_mean_squared_error,
+)
+from sklearn.preprocessing import label_binarize
 
 CLASS_ORDER = ["STAR", "GALAXY", "QSO"]
 CLASS_LABELS_HU = {
@@ -430,6 +441,137 @@ def plot_regression_predictions(
 
     fig.suptitle(
         "Vöröseltolódás (redshift) becslése a tesztmintán – osztályonkénti színezéssel",
+        fontsize=12.5,
+        y=1.02,
+    )
+    fig.tight_layout()
+    _save_figure(fig, save_path)
+    plt.show()
+
+
+def ordered_predict_proba(model, X: pd.DataFrame) -> np.ndarray:
+    """Return predicted class probabilities ordered strictly by CLASS_ORDER."""
+    proba = model.predict_proba(X)
+    col_indices = [list(model.classes_).index(cls) for cls in CLASS_ORDER]
+    return proba[:, col_indices]
+
+
+def evaluate_classifiers(
+    models: dict,
+    X_test: pd.DataFrame,
+    y_test: pd.Series,
+) -> pd.DataFrame:
+    """Evaluate multiclass classification models on the shared test set."""
+    y_bin = label_binarize(y_test, classes=CLASS_ORDER)
+    rows = []
+    for name, model in models.items():
+        y_pred = model.predict(X_test)
+        proba_ord = ordered_predict_proba(model, X_test)
+        brier_multi = float(np.mean(np.sum((proba_ord - y_bin) ** 2, axis=1)))
+        ovr_auc = float(roc_auc_score(y_bin, proba_ord, average="macro", multi_class="ovr"))
+        rows.append(
+            {
+                "Modell": name,
+                "Pontosság ↑": float(accuracy_score(y_test, y_pred)),
+                "Kiegyensúlyozott pontosság ↑": float(balanced_accuracy_score(y_test, y_pred)),
+                "Makro-F1 ↑": float(f1_score(y_test, y_pred, average="macro")),
+                "OvR ROC-AUC ↑": ovr_auc,
+                "Többosztályú Brier ↓": brier_multi,
+            }
+        )
+    return pd.DataFrame(rows).set_index("Modell")
+
+
+def plot_confusion_matrices(
+    y_test: pd.Series,
+    predictions: dict[str, np.ndarray],
+    save_path: Path | None = None,
+) -> None:
+    """Plot side-by-side confusion matrices annotated with counts and row recall."""
+    model_names = list(predictions.keys())
+    fig, axes = plt.subplots(1, len(model_names), figsize=(11.6, 4.6))
+    if len(model_names) == 1:
+        axes = [axes]
+
+    for ax, name in zip(axes, model_names):
+        cm = confusion_matrix(y_test, predictions[name], labels=CLASS_ORDER)
+        cm_norm = cm / cm.sum(axis=1, keepdims=True)
+        ax.imshow(cm_norm, cmap="Blues", vmin=0.0, vmax=1.0)
+        ax.grid(False)
+
+        for i in range(len(CLASS_ORDER)):
+            for j in range(len(CLASS_ORDER)):
+                text_color = "white" if cm_norm[i, j] > 0.55 else "#111827"
+                ax.text(
+                    j,
+                    i,
+                    f"{cm[i, j]}\n({100.0 * cm_norm[i, j]:.1f}%)",
+                    ha="center",
+                    va="center",
+                    color=text_color,
+                    fontsize=9.5,
+                    fontweight="medium",
+                )
+
+        ax.set_xticks(np.arange(len(CLASS_ORDER)))
+        ax.set_yticks(np.arange(len(CLASS_ORDER)))
+        ax.set_xticklabels(CLASS_ORDER)
+        ax.set_yticklabels(CLASS_ORDER)
+        ax.set_xlabel("Becsült osztály")
+        ax.set_ylabel("Valódi osztály")
+        ax.set_title(name)
+
+    fig.suptitle(
+        "Konfúziós mátrixok a tesztmintán (darabszám és soronkénti arány / recall)",
+        fontsize=12.5,
+        y=1.02,
+    )
+    fig.tight_layout()
+    _save_figure(fig, save_path)
+    plt.show()
+
+
+def plot_multiclass_roc_curves(
+    y_test: pd.Series,
+    probabilities: dict[str, np.ndarray],
+    save_path: Path | None = None,
+) -> None:
+    """Plot One-vs-Rest ROC curves per class for each classifier."""
+    model_names = list(probabilities.keys())
+    y_bin = label_binarize(y_test, classes=CLASS_ORDER)
+    fig, axes = plt.subplots(1, len(model_names), figsize=(11.8, 4.7), sharex=True, sharey=True)
+    if len(model_names) == 1:
+        axes = [axes]
+
+    for ax, name in zip(axes, model_names):
+        proba = probabilities[name]
+        macro_auc = float(roc_auc_score(y_bin, proba, average="macro", multi_class="ovr"))
+        for idx, cls in enumerate(CLASS_ORDER):
+            fpr, tpr, _ = roc_curve(y_bin[:, idx], proba[:, idx])
+            cls_auc = float(roc_auc_score(y_bin[:, idx], proba[:, idx]))
+            ax.plot(
+                fpr,
+                tpr,
+                color=CLASS_COLORS[cls],
+                linewidth=1.8,
+                label=f"{CLASS_LABELS_HU[cls]} (AUC = {cls_auc:.3f})",
+            )
+
+        ax.plot(
+            [0.0, 1.0],
+            [0.0, 1.0],
+            color="#6b7280",
+            linestyle="--",
+            linewidth=1.1,
+            label="Véletlen (AUC = 0.500)",
+        )
+        ax.set_xlabel("FPR (1 − specificitás)")
+        ax.set_title(f"{name} (Makro OvR AUC = {macro_auc:.4f})")
+        ax.legend(loc="lower right", frameon=True, facecolor="white", framealpha=0.9)
+
+    axes[0].set_ylabel("TPR (recall / szenzitivitás)")
+    fig.suptitle(
+        "Osztályonkénti (One-vs-Rest) ROC-görbék a tesztmintán",
         fontsize=12.5,
         y=1.02,
     )
