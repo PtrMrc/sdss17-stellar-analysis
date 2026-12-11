@@ -1,0 +1,250 @@
+"""Reusable plotting and statistical summary helpers for the SDSS17 analysis."""
+
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+
+CLASS_ORDER = ["STAR", "GALAXY", "QSO"]
+CLASS_LABELS_HU = {
+    "STAR": "Csillag (STAR)",
+    "GALAXY": "Galaxis (GALAXY)",
+    "QSO": "Kvazár (QSO)",
+}
+CLASS_COLORS = {
+    "STAR": "#2563eb",
+    "GALAXY": "#16a34a",
+    "QSO": "#ea580c",
+}
+
+
+def configure_plots() -> None:
+    """Configure consistent Matplotlib visual defaults for the notebook."""
+    plt.rcParams.update(
+        {
+            "figure.dpi": 120,
+            "savefig.dpi": 160,
+            "axes.spines.top": False,
+            "axes.spines.right": False,
+            "axes.grid": True,
+            "grid.alpha": 0.25,
+            "axes.titlesize": 12,
+            "axes.labelsize": 10,
+            "xtick.labelsize": 9,
+            "ytick.labelsize": 9,
+            "legend.fontsize": 9,
+        }
+    )
+
+
+def _save_figure(fig: plt.Figure, save_path: Path | None) -> None:
+    """Save a Matplotlib figure to disk if a target path is provided."""
+    if save_path is not None:
+        save_path = Path(save_path)
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(save_path, bbox_inches="tight")
+
+
+def descriptive_stats_table(df: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
+    """Compute descriptive statistics using ddof=1 and Weibull quantiles."""
+    rows = []
+    for col in columns:
+        values = df[col].dropna().to_numpy()
+        # Use method="weibull" to match the quantile convention taught in class.
+        q1, q3 = np.quantile(values, [0.25, 0.75], method="weibull")
+        rows.append(
+            {
+                "Változó": col,
+                "n": int(len(values)),
+                "Átlag": float(np.mean(values)),
+                "Szórás": float(np.std(values, ddof=1)),
+                "Min": float(np.min(values)),
+                "Q1": float(q1),
+                "Medián": float(np.median(values)),
+                "Q3": float(q3),
+                "IQR": float(q3 - q1),
+                "Max": float(np.max(values)),
+            }
+        )
+    return pd.DataFrame(rows).set_index("Változó")
+
+
+def plot_class_distribution(
+    y_train: pd.Series,
+    y_test: pd.Series,
+    save_path: Path | None = None,
+) -> None:
+    """Plot stratified train vs. test class counts with percentage annotations."""
+    train_counts = y_train.value_counts().reindex(CLASS_ORDER, fill_value=0)
+    test_counts = y_test.value_counts().reindex(CLASS_ORDER, fill_value=0)
+
+    x = np.arange(len(CLASS_ORDER))
+    width = 0.36
+
+    fig, ax = plt.subplots(figsize=(7.5, 4.2))
+    bars_train = ax.bar(
+        x - width / 2,
+        train_counts.values,
+        width=width,
+        label=f"Tanító (n = {len(y_train):,})".replace(",", " "),
+        color="#1d4ed8",
+        alpha=0.88,
+    )
+    bars_test = ax.bar(
+        x + width / 2,
+        test_counts.values,
+        width=width,
+        label=f"Teszt (n = {len(y_test):,})".replace(",", " "),
+        color="#0ea5e9",
+        alpha=0.88,
+    )
+
+    for bars, total in [(bars_train, len(y_train)), (bars_test, len(y_test))]:
+        for bar in bars:
+            h = bar.get_height()
+            pct = 100.0 * h / total
+            ax.annotate(
+                f"{int(h)}\n({pct:.1f}%)",
+                xy=(bar.get_x() + bar.get_width() / 2, h),
+                xytext=(0, 3),
+                textcoords="offset points",
+                ha="center",
+                va="bottom",
+                fontsize=8,
+            )
+
+    ax.set_xticks(x)
+    ax.set_xticklabels([CLASS_LABELS_HU[c] for c in CLASS_ORDER])
+    ax.set_ylabel("Megfigyelések száma (db)")
+    ax.set_title("Osztályeloszlás a közös tanító- és tesztmintában")
+    ax.set_ylim(0, max(train_counts.max(), test_counts.max()) * 1.18)
+    ax.legend(frameon=False)
+
+    fig.tight_layout()
+    _save_figure(fig, save_path)
+    plt.show()
+
+
+def _plot_2d_class_scatter(
+    ax: plt.Axes,
+    df_train: pd.DataFrame,
+    x_col: str,
+    y_col: str,
+    class_col: str,
+    xlabel: str,
+    ylabel: str,
+    title: str,
+) -> None:
+    """Plot a 2D class scatter zoomed to the 1st-99th percentiles on an axis."""
+    for cls in CLASS_ORDER:
+        subset = df_train[df_train[class_col] == cls]
+        ax.scatter(
+            subset[x_col],
+            subset[y_col],
+            s=10,
+            alpha=0.35,
+            edgecolors="none",
+            color=CLASS_COLORS[cls],
+            label=CLASS_LABELS_HU[cls],
+        )
+
+    # Zoom to the 1st-99th percentiles so rare photometric outliers do not squash the core.
+    x_low, x_high = np.quantile(df_train[x_col], [0.01, 0.99], method="weibull")
+    y_low, y_high = np.quantile(df_train[y_col], [0.01, 0.99], method="weibull")
+    x_pad = 0.08 * (x_high - x_low)
+    y_pad = 0.08 * (y_high - y_low)
+
+    ax.set_xlim(x_low - x_pad, x_high + x_pad)
+    ax.set_ylim(y_low - y_pad, y_high + y_pad)
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    ax.set_title(title)
+
+
+def plot_color_color_diagram(
+    df_train: pd.DataFrame,
+    class_col: str = "class",
+    save_path: Path | None = None,
+) -> None:
+    """Compare raw filter magnitudes (g vs u) against derived color indices (g-r vs u-g)."""
+    fig, (ax_raw, ax_color) = plt.subplots(1, 2, figsize=(12.2, 4.8))
+
+    _plot_2d_class_scatter(
+        ax_raw,
+        df_train,
+        x_col="g",
+        y_col="u",
+        class_col=class_col,
+        xlabel="Nyers szűrő: g (magnitúdó)",
+        ylabel="Nyers szűrő: u (magnitúdó)",
+        title="Nyers szűrők (g vs. u)",
+    )
+    _plot_2d_class_scatter(
+        ax_color,
+        df_train,
+        x_col="g_r",
+        y_col="u_g",
+        class_col=class_col,
+        xlabel="Színindex: g − r (magnitúdó)",
+        ylabel="Színindex: u − g (magnitúdó)",
+        title="Származtatott színindexek (g − r vs. u − g)",
+    )
+
+    legend = ax_color.legend(
+        loc="upper right",
+        frameon=True,
+        facecolor="white",
+        framealpha=0.9,
+        markerscale=2.5,
+    )
+    for handle in legend.legend_handles:
+        handle.set_alpha(1.0)
+
+    fig.suptitle(
+        "Nyers fotometria vs. színindexek – tanítóminta (1–99. percentilis)",
+        fontsize=12.5,
+        y=1.02,
+    )
+    fig.tight_layout()
+    _save_figure(fig, save_path)
+    plt.show()
+
+
+def plot_redshift_by_class(
+    df_train: pd.DataFrame,
+    class_col: str = "class",
+    redshift_col: str = "redshift",
+    save_path: Path | None = None,
+) -> None:
+    """Plot horizontal boxplots of redshift grouped by object class on the training set."""
+    fig, ax = plt.subplots(figsize=(7.8, 4.0))
+
+    groups = [
+        df_train.loc[df_train[class_col] == cls, redshift_col].to_numpy()
+        for cls in CLASS_ORDER
+    ]
+    bp = ax.boxplot(
+        groups,
+        vert=False,
+        tick_labels=[CLASS_LABELS_HU[c] for c in CLASS_ORDER],
+        patch_artist=True,
+        flierprops={
+            "marker": "o",
+            "markersize": 2.5,
+            "alpha": 0.25,
+            "markeredgewidth": 0,
+        },
+        medianprops={"color": "#111827", "linewidth": 1.6},
+    )
+
+    for patch, cls in zip(bp["boxes"], CLASS_ORDER):
+        patch.set_facecolor(CLASS_COLORS[cls])
+        patch.set_alpha(0.75)
+
+    ax.set_xlabel("Vöröseltolódás (redshift, z)")
+    ax.set_title("Vöröseltolódás (redshift) eloszlása osztályonként – tanítóminta")
+
+    fig.tight_layout()
+    _save_figure(fig, save_path)
+    plt.show()
