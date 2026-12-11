@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Jupyter Notebook
+.ipynb_checkpoints/
+
+# Raw / large data files (keep .gitkeep)
+data/*.csv
+data/*.zip
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
